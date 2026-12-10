@@ -1,0 +1,227 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    /* Strict 3-Colour Architectural Material System:
+       1. Dark Coloured Background: Prussian Slate Concrete #121E24 (Hue 200°)
+       2. Light Neutral Typography: Raw Archival Cotton Paper #F1EDE4
+       3. Accent (170° opposite on color wheel): Terracotta Vermilion #E05336 (Hue 10°) */
+    --color-concrete-bg: #121E24;
+    --color-concrete-elevated: #18272F;
+    --color-concrete-unlit: #59666D;
+    --color-paper-ink: #F1EDE4;
+    --color-paper-muted: #C4C0B6;
+    --color-accent: #E05336;
+    --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+
+    /* Procedural Cast Slate Concrete Mineral Grain (zero gradients) */
+    --texture-concrete: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'%3E%3Cfilter id='concrete'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.72 0 0 0 0 0.76 0 0 0 0 0.78 0 0 0 0.075 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23concrete)'/%3E%3C/svg%3E");
+
+    /* Procedural Archival Cotton Paper Fiber Grain (zero gradients) */
+    --texture-paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='paper'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.12 0 0 0 0 0.16 0 0 0 0 0.18 0 0 0 0.065 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23paper)'/%3E%3C/svg%3E");
+  }
+
+  /* Glisse Liquid Glass Tokens Mapped to Strict 3-Colour Material Palette */
+  :root,
+  [data-theme="dark"] {
+    --lg-foreground: #F1EDE4;
+    --lg-muted: #C4C0B6;
+    --lg-fill: #E05336;
+    --lg-on: #E05336;
+    --lg-destructive: #E05336;
+    --lg-glass: rgba(24, 39, 47, 0.54);
+    --lg-glass-active: rgba(34, 54, 65, 0.72);
+    --lg-glass-clear: rgba(241, 237, 228, 0.08);
+    --lg-glass-clear-active: rgba(241, 237, 228, 0.16);
+    --lg-field-glass: rgba(24, 39, 47, 0.56);
+    --lg-field-glass-active: rgba(34, 54, 65, 0.72);
+    --lg-edge: rgba(241, 237, 228, 0.16);
+    --lg-selection: rgba(241, 237, 228, 0.16);
+    --lg-segment-thumb: rgba(241, 237, 228, 0.2);
+    --lg-segment-label: #F1EDE4;
+    --lg-surface: rgba(18, 30, 36, 0.9);
+    --lg-surface-edge: rgba(241, 237, 228, 0.16);
+    --lg-placeholder: rgba(196, 192, 182, 0.72);
+    --lg-input-clear: rgba(241, 237, 228, 0.65);
+    --lg-separator: rgba(241, 237, 228, 0.14);
+    --lg-ring: rgba(241, 237, 228, 0.55);
+  }
+
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--color-concrete-bg);
+    color: var(--color-paper-ink);
+  }
+
+  body {
+    background-color: var(--color-concrete-bg);
+    background-image: var(--texture-concrete);
+    background-repeat: repeat;
+    color: var(--color-paper-ink);
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    letter-spacing: 0.005em;
+    text-shadow: 0 1px 10px rgba(18, 30, 36, 0.92), 0 1px 2px rgba(18, 30, 36, 0.98);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Bricolage Grotesque', system-ui, sans-serif;
+    text-wrap: balance;
+    color: var(--color-paper-ink);
+  }
+
+  .font-mono-tabular {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Physical Material Surface Helpers (zero gradients, tactile mineral & cotton paper texture) */
+.surface-concrete {
+  background-color: var(--color-concrete-bg);
+  background-image: var(--texture-concrete);
+  background-repeat: repeat;
+}
+
+.surface-concrete-elevated {
+  background-color: var(--color-concrete-elevated);
+  background-image: var(--texture-concrete);
+  background-repeat: repeat;
+}
+
+.surface-paper {
+  background-color: var(--color-paper-ink);
+  background-image: var(--texture-paper);
+  background-repeat: repeat;
+  color: var(--color-concrete-bg);
+  text-shadow: none;
+}
+
+/* High-Contrast WCAG AAA Mode */
+html.high-contrast {
+  --color-concrete-bg: #0c1418;
+  --color-concrete-elevated: #121e24;
+  --color-concrete-unlit: #7c8990;
+  --color-paper-ink: #faf8f2;
+  --color-paper-muted: #e5e0d4;
+  --color-accent: #ee6245;
+  --lg-foreground: #faf8f2;
+  --lg-muted: #e5e0d4;
+  --lg-fill: #ee6245;
+}
+
+html.high-contrast .liquid-glass,
+html.high-contrast .liquid-glass-elevated,
+html.high-contrast .liquid-glass-subtle {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+/* Transparent, borderless floating surfaces over physical concrete/WebGL stage */
+.liquid-glass,
+.liquid-glass:hover,
+.liquid-glass-elevated,
+.liquid-glass-subtle {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.animate-fadeIn {
+  animation: fadeIn 0.2s ease-out forwards;
+}
+
+.animate-slideUp {
+  animation: slideUp 0.2s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #121E24;
+}
+::-webkit-scrollbar-thumb {
+  background: #30414B;
+  border-radius: 100px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #F1EDE4;
+}
+
+/* Sleek HUD Scrollbar for Team Members Carousel */
+.team-members-scroll {
+  scrollbar-color: rgba(229, 193, 88, 0.45) rgba(255, 255, 255, 0.05);
+}
+.team-members-scroll::-webkit-scrollbar {
+  height: 3px;
+}
+.team-members-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 9999px;
+}
+.team-members-scroll::-webkit-scrollbar-thumb {
+  background: rgba(229, 193, 88, 0.5);
+  border-radius: 9999px;
+}
+.team-members-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(229, 193, 88, 0.85);
+}
+
+/* Inner-lit luminous champagne-gold text sweep for CSE-B centerpiece */
+@keyframes innerTextLightUp {
+  0% {
+    background-position: 120% 50%;
+  }
+  50% {
+    background-position: -20% 50%;
+  }
+  100% {
+    background-position: 120% 50%;
+  }
+}
+
+.cse-lit-text {
+  background-image: linear-gradient(
+    110deg,
+    #c7941a 0%,
+    #e5c158 28%,
+    #fff7d6 48%,
+    #ffffff 50%,
+    #fff7d6 52%,
+    #e5c158 72%,
+    #c7941a 100%
+  );
+  background-size: 240% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 12px rgba(229, 193, 88, 0.55))
+    drop-shadow(0 0 28px rgba(255, 244, 196, 0.25));
+  animation: innerTextLightUp 4.2s ease-in-out infinite;
+}

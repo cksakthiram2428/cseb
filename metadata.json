@@ -1,0 +1,6 @@
+{
+  "name": "Class of 2026 Convocation Showcase - Apex Academy",
+  "description": "A comprehensive 3D scrollable site displaying student projects and achievements for the Class of 2026 Convocation Ceremony with liquid glass UI and Gemini AI features.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

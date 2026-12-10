@@ -1,0 +1,814 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  motion,
+  useMotionValueEvent,
+  useReducedMotion,
+  useScroll,
+} from 'motion/react';
+import { ArrowUpRight, ChevronLeft, ChevronRight, Users } from 'lucide-react';
+import { Student } from '../types';
+import {
+  SHOWCASE_CATEGORIES,
+  SHOWCASE_PROJECTS,
+  ShowcaseFilterCategory,
+  getShowcaseCounts,
+  preloadMemberPhotos,
+} from '../data/showcaseProjects';
+import { MemberPortraitCard } from './MemberPortraitCard';
+import { ProjectsShowcase3D, ShowcaseSequenceState } from './ProjectsShowcase3D';
+import {
+  getCached3DProjectImage,
+  request3DProjectImage,
+  subscribe3DProjectImage,
+} from '../three/showcaseFallback3D';
+
+interface ProjectsGalleryProps {
+  aiSummaries: Record<string, string>;
+  aiImages: Record<string, string>;
+  onSelectStudent: (student: Student | null) => void;
+  onTrackEvent?: (eventType: 'projectView') => void;
+}
+
+export const ProjectsGallery: React.FC<ProjectsGalleryProps> = ({
+  aiSummaries,
+  aiImages,
+  onSelectStudent,
+  onTrackEvent,
+}) => {
+  const [selectedCategory, setSelectedCategory] = useState<ShowcaseFilterCategory>('All Projects');
+  const [activeIndex, setActiveIndex] = useState<number>(0);
+  const [rendered3DImages, setRendered3DImages] = useState<Record<string, string>>({});
+
+  const sectionRef = useRef<HTMLElement>(null);
+  const projectListRef = useRef<HTMLDivElement>(null);
+  const membersScrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollMembersLeft, setCanScrollMembersLeft] = useState<boolean>(false);
+  const [canScrollMembersRight, setCanScrollMembersRight] = useState<boolean>(false);
+  const prefersReducedMotion = Boolean(useReducedMotion());
+
+  const checkMembersScroll = useCallback(() => {
+    const el = membersScrollRef.current;
+    if (!el) return;
+    setCanScrollMembersLeft(el.scrollLeft > 6);
+    setCanScrollMembersRight(el.scrollLeft < el.scrollWidth - el.clientWidth - 6);
+  }, []);
+
+  const counts = useMemo(() => getShowcaseCounts(SHOWCASE_PROJECTS), []);
+
+  const filteredProjects = useMemo(() => {
+    if (selectedCategory === 'All Projects') return SHOWCASE_PROJECTS;
+    return SHOWCASE_PROJECTS.filter((p) => p.category === selectedCategory);
+  }, [selectedCategory]);
+
+  const totalItems = filteredProjects.length;
+  const safeIndex = Math.min(activeIndex, Math.max(0, totalItems - 1));
+  const activeProject = filteredProjects[safeIndex] ?? null;
+
+  useEffect(() => {
+    preloadMemberPhotos();
+  }, []);
+
+  useEffect(() => {
+    const el = membersScrollRef.current;
+    if (el) {
+      el.scrollTo({ left: 0, behavior: 'instant' });
+      const timer = window.setTimeout(checkMembersScroll, 70);
+      return () => window.clearTimeout(timer);
+    }
+  }, [activeProject?.id, checkMembersScroll]);
+
+  // Refs for instant, zero-lag 1-scroll carousel state synchronization
+  const activeIndexRef = useRef<number>(0);
+  const stepNonceRef = useRef<number>(1);
+  const stepDirectionRef = useRef<1 | -1>(1);
+  const scrollSyncLockUntilRef = useRef<number>(0);
+  const idleSnapTimerRef = useRef<number>(0);
+
+  const sequenceRef = useRef<ShowcaseSequenceState>({
+    scrollProgress: 0,
+    activeIndex: 0,
+    totalItems,
+    stepNonce: 1,
+    stepDirection: 1,
+    openAmount: 0.92,
+    revealAmount: 1,
+    holderRotY: 0,
+    activeProjectId: activeProject?.id ?? 'standby',
+    activeImageUrl: activeProject ? aiImages[activeProject.student.id] || activeProject.imageUrl : '',
+    activeTitle: activeProject?.name ?? 'PROJECT SHOWCASE',
+    activeCategory: activeProject?.category ?? 'Space Core',
+    activeStatus: activeProject?.status ?? 'Active',
+    activeIndexLabel: activeProject?.indexLabel ?? '01',
+  });
+
+  const syncSequenceToIndex = useCallback(
+    (idx: number, dir: 1 | -1, rawProgress?: number) => {
+      const N = filteredProjects.length;
+      if (N === 0) {
+        sequenceRef.current = {
+          scrollProgress: 0,
+          activeIndex: 0,
+          totalItems: 0,
+          stepNonce: stepNonceRef.current,
+          stepDirection: 1,
+          openAmount: 0.25,
+          revealAmount: 0,
+          holderRotY: 0,
+          activeProjectId: 'standby',
+          activeImageUrl: '',
+          activeTitle: selectedCategory,
+          activeCategory: 'Space Core',
+          activeStatus: 'Standby',
+          activeIndexLabel: '00',
+        };
+        return;
+      }
+
+      const clamped = Math.max(0, Math.min(N - 1, idx));
+      const prevIdx = activeIndexRef.current;
+      if (clamped !== prevIdx) {
+        stepNonceRef.current += 1;
+        stepDirectionRef.current = dir;
+        activeIndexRef.current = clamped;
+      }
+
+      const currentProj = filteredProjects[clamped];
+      const slotProgress = rawProgress ?? (N > 1 ? (clamped + 0.5) / N : 0.5);
+
+      sequenceRef.current = {
+        scrollProgress: slotProgress,
+        activeIndex: clamped,
+        totalItems: N,
+        stepNonce: stepNonceRef.current,
+        stepDirection: stepDirectionRef.current,
+        openAmount: 0.92,
+        revealAmount: 1,
+        holderRotY: clamped * (Math.PI * 0.46),
+        activeProjectId: currentProj.id,
+        activeImageUrl: aiImages[currentProj.student.id] || currentProj.imageUrl,
+        activeTitle: currentProj.name,
+        activeCategory: currentProj.category,
+        activeStatus: currentProj.status,
+        activeIndexLabel: currentProj.indexLabel,
+      };
+
+      setActiveIndex((prev) => (prev === clamped ? prev : clamped));
+    },
+    [filteredProjects, selectedCategory, aiImages]
+  );
+
+  const goToProjectIndex = useCallback(
+    (nextIdx: number, forcedDir?: 1 | -1, alignScroll = true) => {
+      const N = filteredProjects.length;
+      if (N === 0) return;
+
+      const clamped = Math.max(0, Math.min(N - 1, nextIdx));
+      const dir: 1 | -1 = forcedDir ?? (clamped >= activeIndexRef.current ? 1 : -1);
+
+      if (clamped !== activeIndexRef.current) {
+        stepNonceRef.current += 1;
+        stepDirectionRef.current = dir;
+        activeIndexRef.current = clamped;
+      }
+
+      const slotProgress = N > 1 ? (clamped + 0.5) / N : 0.5;
+      syncSequenceToIndex(clamped, dir, slotProgress);
+
+      if (alignScroll && sectionRef.current && !prefersReducedMotion) {
+        const rect = sectionRef.current.getBoundingClientRect();
+        const sectionTop = window.scrollY + rect.top;
+        const scrollable = Math.max(1, sectionRef.current.offsetHeight - window.innerHeight);
+        const targetTop = sectionTop + scrollable * slotProgress;
+
+        // Instant scroll-slot sync keeps the sticky stage completely stationary without CSS smooth-scroll lag
+        scrollSyncLockUntilRef.current = performance.now() + 140;
+        window.scrollTo({
+          top: targetTop,
+          behavior: 'instant' as ScrollBehavior,
+        });
+      }
+    },
+    [filteredProjects, prefersReducedMotion, syncSequenceToIndex]
+  );
+
+  const { scrollYProgress } = useScroll({
+    target: sectionRef,
+    offset: ['start start', 'end end'],
+  });
+
+  useMotionValueEvent(scrollYProgress, 'change', (latest) => {
+    if (prefersReducedMotion || totalItems === 0) return;
+    if (performance.now() < scrollSyncLockUntilRef.current) return;
+
+    const p = Math.max(0, Math.min(1, latest));
+    const idx = Math.min(totalItems - 1, Math.max(0, Math.floor(p * totalItems)));
+    if (idx !== activeIndexRef.current) {
+      const dir: 1 | -1 = idx > activeIndexRef.current ? 1 : -1;
+      syncSequenceToIndex(idx, dir, p);
+    }
+
+    // Idle settle snap after manual scrollbar drag / touch swipe so it never lands off-slot
+    if (idleSnapTimerRef.current) window.clearTimeout(idleSnapTimerRef.current);
+    idleSnapTimerRef.current = window.setTimeout(() => {
+      const sec = sectionRef.current;
+      if (!sec || totalItems <= 1) return;
+      const rect = sec.getBoundingClientRect();
+      if (rect.top <= 4 && rect.bottom >= window.innerHeight - 4) {
+        const curIdx = activeIndexRef.current;
+        const targetProgress = (curIdx + 0.5) / totalItems;
+        const sectionTop = window.scrollY + rect.top;
+        const scrollable = Math.max(1, sec.offsetHeight - window.innerHeight);
+        const targetTop = sectionTop + scrollable * targetProgress;
+        if (Math.abs(window.scrollY - targetTop) > 12) {
+          scrollSyncLockUntilRef.current = performance.now() + 140;
+          window.scrollTo({ top: targetTop, behavior: 'instant' as ScrollBehavior });
+        }
+      }
+    }, 140);
+  });
+
+  // Exact 1-scroll-per-project wheel & trackpad carousel interceptor when #projects is pinned
+  useEffect(() => {
+    if (prefersReducedMotion || totalItems <= 1) return;
+
+    let wheelAccum = 0;
+    let lockedDir = 0;
+    let lockUntil = 0;
+    let stepAt = 0;
+    let prevAbsDy = 0;
+
+    const onWheel = (e: WheelEvent) => {
+      const sec = sectionRef.current;
+      if (!sec) return;
+      if (e.ctrlKey) return;
+
+      // Skip if focus is inside an open modal
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[role="dialog"]')) return;
+
+      const rect = sec.getBoundingClientRect();
+      const isPinned = rect.top <= 4 && rect.bottom >= window.innerHeight - 4;
+      if (!isPinned) return;
+
+      const dy =
+        e.deltaMode === 1
+          ? e.deltaY * 32
+          : e.deltaMode === 2
+          ? e.deltaY * window.innerHeight
+          : e.deltaY;
+      const absDy = Math.abs(dy);
+      if (absDy < 2) return;
+
+      const dir: 1 | -1 = dy > 0 ? 1 : -1;
+      const curIdx = activeIndexRef.current;
+
+      // Release cleanly at first/last item so page scrolls naturally into neighboring sections
+      if ((dir < 0 && curIdx <= 0) || (dir > 0 && curIdx >= totalItems - 1)) {
+        wheelAccum = 0;
+        lockedDir = 0;
+        return;
+      }
+
+      e.preventDefault();
+
+      const now = performance.now();
+
+      // Instant response when reversing scroll direction
+      if (dir !== lockedDir) {
+        lockedDir = dir;
+        lockUntil = 0;
+        wheelAccum = 0;
+      }
+
+      if (now < lockUntil) {
+        // Allow intentional fast second wheel click while absorbing decaying trackpad inertia tail
+        const isFreshIntentionalBurst = absDy > prevAbsDy * 1.55 + 26 && now - stepAt > 150;
+        prevAbsDy = absDy;
+        if (!isFreshIntentionalBurst) {
+          return;
+        }
+      }
+      prevAbsDy = absDy;
+
+      wheelAccum += dy;
+      if (Math.abs(wheelAccum) >= 24) {
+        wheelAccum = 0;
+        stepAt = now;
+        lockUntil = now + 350;
+        goToProjectIndex(curIdx + dir, dir, true);
+      }
+    };
+
+    window.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      window.removeEventListener('wheel', onWheel);
+      if (idleSnapTimerRef.current) window.clearTimeout(idleSnapTimerRef.current);
+    };
+  }, [prefersReducedMotion, totalItems, goToProjectIndex]);
+
+  // Sync sequence immediately when category filter, AI images, or reduced-motion changes
+  useEffect(() => {
+    const idx = Math.min(activeIndexRef.current, Math.max(0, totalItems - 1));
+    activeIndexRef.current = idx;
+    syncSequenceToIndex(idx, stepDirectionRef.current);
+  }, [filteredProjects, totalItems, syncSequenceToIndex]);
+
+  // Gently keep active item visible inside the left rail's own scroll container
+  useEffect(() => {
+    const listEl = projectListRef.current;
+    if (!listEl) return;
+    const activeBtn = listEl.querySelector<HTMLElement>('[data-active="true"]');
+    if (!activeBtn) return;
+    const top = activeBtn.offsetTop - listEl.offsetTop;
+    const bottom = top + activeBtn.offsetHeight;
+    if (top < listEl.scrollTop) {
+      listEl.scrollTop = top;
+    } else if (bottom > listEl.scrollTop + listEl.clientHeight) {
+      listEl.scrollTop = bottom - listEl.clientHeight;
+    }
+  }, [safeIndex, selectedCategory]);
+
+  // Pre-warm 3D studio renders for active & nearby showcase projects so console preview never flashes blank
+  useEffect(() => {
+    const unsubs: Array<() => void> = [];
+    const offsets = [0, 1, -1, 2];
+
+    offsets.forEach((offset, order) => {
+      const p = filteredProjects[safeIndex + offset];
+      if (!p || p.imageUrl || aiImages[p.student.id]) return;
+
+      const cached =
+        getCached3DProjectImage(p.id) ??
+        (order === 0 ? request3DProjectImage(p.id, true) : null);
+
+      if (cached) {
+        setRendered3DImages((prev) =>
+          prev[p.id] === cached.dataUrl ? prev : { ...prev, [p.id]: cached.dataUrl }
+        );
+        return;
+      }
+
+      const unsub = subscribe3DProjectImage(p.id, (render) => {
+        setRendered3DImages((prev) =>
+          prev[p.id] === render.dataUrl ? prev : { ...prev, [p.id]: render.dataUrl }
+        );
+      });
+      unsubs.push(unsub);
+    });
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [filteredProjects, safeIndex, aiImages]);
+
+  const scrollToProjectIndex = (idx: number) => {
+    goToProjectIndex(idx, idx >= activeIndexRef.current ? 1 : -1, true);
+  };
+
+  const handleCategoryChange = (category: ShowcaseFilterCategory) => {
+    setSelectedCategory(category);
+    activeIndexRef.current = 0;
+    stepNonceRef.current += 1;
+    stepDirectionRef.current = 1;
+    setActiveIndex(0);
+
+    const nextItems =
+      category === 'All Projects'
+        ? SHOWCASE_PROJECTS
+        : SHOWCASE_PROJECTS.filter((p) => p.category === category);
+
+    if (nextItems.length > 0 && sectionRef.current && !prefersReducedMotion) {
+      const rect = sectionRef.current.getBoundingClientRect();
+      if (rect.top <= 40 && rect.bottom >= window.innerHeight * 0.5) {
+        const targetProgress = nextItems.length > 1 ? 0.5 / nextItems.length : 0.5;
+        const sectionTop = window.scrollY + rect.top;
+        const scrollable = Math.max(1, sectionRef.current.offsetHeight - window.innerHeight);
+        scrollSyncLockUntilRef.current = performance.now() + 140;
+        window.scrollTo({
+          top: sectionTop + scrollable * targetProgress,
+          behavior: 'instant' as ScrollBehavior,
+        });
+      }
+    }
+  };
+
+  const handleInspectProject = (student: Student) => {
+    onTrackEvent?.('projectView');
+    onSelectStudent(student);
+  };
+
+  const vhPerProject = totalItems > 14 ? 34 : totalItems > 8 ? 48 : 68;
+  const scrollTrackHeight =
+    prefersReducedMotion || totalItems === 0
+      ? '110vh'
+      : `${Math.max(220, (totalItems + 1) * vhPerProject)}vh`;
+
+  const displayCounter =
+    totalItems > 0
+      ? `${String(safeIndex + 1).padStart(2, '0')} / ${String(totalItems).padStart(2, '0')}`
+      : '00 / 00';
+
+  const activeMediaSrc = activeProject
+    ? aiImages[activeProject.student.id] ||
+      activeProject.imageUrl ||
+      rendered3DImages[activeProject.id] ||
+      ''
+    : '';
+
+  return (
+    <section
+      ref={sectionRef}
+      id="projects"
+      style={{
+        minHeight: scrollTrackHeight,
+      }}
+      className="relative w-full bg-[#0e100f]/42 text-white"
+    >
+      {/* Top & bottom subtle translucent blend with adjacent sections */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 left-0 right-0 h-20 z-20"
+        style={{ background: 'linear-gradient(to bottom, rgba(14, 16, 15, 0.55) 0%, transparent 100%)' }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-0 left-0 right-0 h-20 z-20"
+        style={{ background: 'linear-gradient(to top, rgba(14, 16, 15, 0.55) 0%, transparent 100%)' }}
+      />
+
+      {/* Sticky Full-Viewport 3D Space Showcase Chamber */}
+      <div
+        className={
+          prefersReducedMotion
+            ? 'relative min-h-screen w-full overflow-hidden flex flex-col justify-between px-4 sm:px-8 lg:px-12 py-12'
+            : 'sticky top-0 h-screen w-full overflow-hidden flex flex-col justify-between px-4 sm:px-8 lg:px-12 pt-16 pb-4 sm:pt-22 sm:pb-8'
+        }
+      >
+        {/* Central Anchored 3D Space Scene */}
+        <ProjectsShowcase3D
+          sectionRef={sectionRef}
+          sequenceRef={sequenceRef}
+          projects={filteredProjects}
+          aiImages={aiImages}
+          prefersReducedMotion={prefersReducedMotion}
+        />
+
+        {/* Top Header: Heading + Subtitle + Three Category Stats */}
+        <header className="relative z-10 max-w-[1400px] w-full mx-auto flex flex-col lg:flex-row lg:items-end justify-between gap-3 pointer-events-auto">
+          <div>
+            <p className="font-mono-tabular text-[11px] uppercase tracking-[0.26em] text-[#38bdf8] mb-1">
+              3D Spatial Exhibition
+            </p>
+            <h2 className="font-display text-2xl sm:text-5xl font-extrabold tracking-tight leading-none text-white">
+              PROJECT <span className="text-[#e5c158]">SHOWCASE</span>
+            </h2>
+            <p className="text-xs sm:text-base text-[#cbd5e1] mt-1 tracking-wide">
+              Innovating Beyond Boundaries
+            </p>
+          </div>
+
+          {/* Three Project Statistics */}
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 bg-[#0e100f]/40 px-3.5 py-2 rounded-lg">
+            <div className="flex items-center gap-2 text-xs sm:text-sm whitespace-nowrap shrink-0">
+              <span className="w-2 h-2 rounded-full bg-[#38bdf8]" aria-hidden="true" />
+              <span className="text-[#cbd5e1]">Software</span>
+              <span className="text-[#64748b]">–</span>
+              <span className="font-mono-tabular font-semibold text-white">
+                {counts.software} Projects
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-xs sm:text-sm whitespace-nowrap shrink-0">
+              <span className="w-2 h-2 rounded-full bg-[#e5c158]" aria-hidden="true" />
+              <span className="text-[#cbd5e1]">Hardware</span>
+              <span className="text-[#64748b]">–</span>
+              <span className="font-mono-tabular font-semibold text-white">
+                {counts.hardware} Projects
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-xs sm:text-sm whitespace-nowrap shrink-0">
+              <span className="w-2 h-2 rounded-full bg-[#8b5cf6]" aria-hidden="true" />
+              <span className="text-[#cbd5e1]">Startup</span>
+              <span className="text-[#64748b]">–</span>
+              <span className="font-mono-tabular font-semibold text-white">
+                {counts.startup} Projects
+              </span>
+            </div>
+          </div>
+        </header>
+
+        {/* Middle Spatial Grid: Left Category Nav + Center Open 3D Stage + Right Project Info Panel */}
+        <div className="relative z-10 max-w-[1400px] w-full mx-auto flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-6 items-center my-2 pointer-events-none">
+          {/* Left Futuristic Category Navigation */}
+          <aside className="lg:col-span-3 flex flex-col gap-3 pointer-events-auto self-start lg:self-center">
+            <nav
+              aria-label="Project showcase categories"
+              className="bg-[#0e100f]/45 rounded-xl p-2.5 sm:p-4"
+            >
+              <div className="flex items-center justify-between mb-3">
+                <span className="font-mono-tabular text-[11px] uppercase tracking-[0.18em] text-[#e5c158]">
+                  Categories
+                </span>
+                <span className="font-mono-tabular text-xs font-semibold text-[#38bdf8]">
+                  {displayCounter}
+                </span>
+              </div>
+
+              <div className="flex lg:flex-col gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+                {SHOWCASE_CATEGORIES.map((category) => {
+                  const isActive = selectedCategory === category;
+                  const categoryCount =
+                    category === 'All Projects'
+                      ? counts.total
+                      : category === 'Software'
+                      ? counts.software
+                      : category === 'Hardware'
+                      ? counts.hardware
+                      : counts.startup;
+
+                  return (
+                    <button
+                      key={category}
+                      type="button"
+                      onClick={() => handleCategoryChange(category)}
+                      className={`group flex items-center justify-between gap-2.5 px-2.5 py-1.5 lg:px-3 lg:py-2 rounded-lg text-left text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        isActive
+                          ? 'bg-[#e5c158]/16 text-[#e5c158]'
+                          : 'bg-transparent text-[#cbd5e1] hover:text-white hover:bg-white/5'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                            isActive ? 'bg-[#e5c158]' : 'bg-[#38bdf8]/45 group-hover:bg-[#38bdf8]'
+                          }`}
+                        />
+                        {category}
+                      </span>
+                      <span className="font-mono-tabular text-[11px] opacity-75">
+                        {String(categoryCount).padStart(2, '0')}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Overlapping Top-to-Bottom Carousel Bars (Sequence Index Stack) */}
+              {totalItems > 0 && (
+                <div className="hidden lg:block mt-4">
+                  <div className="text-[10px] font-mono-tabular uppercase tracking-[0.18em] text-[#94a3b8] mb-2 flex items-center justify-between">
+                    <span>Sequence Index</span>
+                    <span className="text-[#e5c158] font-mono-tabular">{displayCounter}</span>
+                  </div>
+                  <div className="relative h-28 w-full overflow-hidden flex flex-col justify-center py-1">
+                    {filteredProjects.map((item, idx) => {
+                      const diff = idx - safeIndex;
+                      if (Math.abs(diff) > 2) return null;
+                      const isSelected = diff === 0;
+                      const translateY = diff * 32;
+                      const scale = isSelected ? 1 : 0.94 - Math.abs(diff) * 0.04;
+                      const opacity = isSelected ? 1 : 0.45 / Math.abs(diff);
+
+                      return (
+                        <div
+                          key={item.id}
+                          onClick={() => scrollToProjectIndex(idx)}
+                          style={{
+                            transform: `translateY(${translateY}px) scale(${scale})`,
+                            zIndex: 10 - Math.abs(diff),
+                            opacity,
+                          }}
+                          className={`absolute inset-x-0 mx-auto px-3 py-2 rounded-xl transition-all duration-300 cursor-pointer flex items-center justify-between border ${
+                            isSelected
+                              ? 'bg-[#141716]/95 border-[#e5c158]/50 text-white shadow-[0_8px_30px_rgba(0,0,0,0.6)]'
+                              : 'bg-[#0e100f]/70 border-white/10 text-[#94a3b8] hover:text-white hover:border-white/20'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 truncate">
+                            <span className="font-mono-tabular text-[10px] text-[#e5c158] shrink-0 font-bold">
+                              {String(idx + 1).padStart(2, '0')}
+                            </span>
+                            <span className="truncate text-xs font-medium">{item.name}</span>
+                          </div>
+                          {isSelected && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#38bdf8] shrink-0 animate-pulse" />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Manual Sequence Step Controls */}
+              {totalItems > 1 && (
+                <div className="mt-3 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => scrollToProjectIndex(Math.max(0, safeIndex - 1))}
+                    disabled={safeIndex === 0}
+                    aria-label="Previous showcase project"
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/5 hover:bg-white/10 text-xs text-[#e2e8f0] hover:text-[#38bdf8] disabled:opacity-35 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    Prev
+                  </button>
+                  <span className="font-mono-tabular text-[10px] tracking-wider text-[#94a3b8] uppercase hidden sm:inline">
+                    {displayCounter}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => scrollToProjectIndex(Math.min(totalItems - 1, safeIndex + 1))}
+                    disabled={safeIndex === totalItems - 1}
+                    aria-label="Next showcase project"
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/5 hover:bg-white/10 text-xs text-[#e2e8f0] hover:text-[#e5c158] disabled:opacity-35 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Next
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </nav>
+          </aside>
+
+          {/* Center Zone: Unobstructed Viewing Aperture for the 3D Crystalline Holder */}
+          <div className="hidden lg:block lg:col-span-5 h-full relative">
+            {/* Center-Bottom Team Members Display */}
+            {activeProject && activeProject.teamMembers.length > 0 && (() => {
+              const members = activeProject.teamMembers;
+              const hasMoreThanFour = members.length > 4;
+
+              return (
+                <div className="absolute inset-x-[-18px] bottom-3 pointer-events-auto flex flex-col items-center justify-center z-20">
+                  <div className="flex items-center gap-3 text-xs font-mono-tabular uppercase tracking-[0.22em] text-white/90 mb-2.5">
+                    <div className="h-[1px] w-14 bg-gradient-to-r from-transparent to-[#e5c158]/70" />
+                    <span className="drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">Team Members</span>
+                    <div className="h-[1px] w-14 bg-gradient-to-l from-transparent to-[#e5c158]/70" />
+                  </div>
+                  <div className="flex items-center justify-center gap-2.5 w-full">
+                    {hasMoreThanFour && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          membersScrollRef.current?.scrollBy({ left: -110, behavior: 'smooth' });
+                          window.setTimeout(checkMembersScroll, 320);
+                        }}
+                        disabled={!canScrollMembersLeft}
+                        aria-label="Scroll team members left"
+                        className="w-7 h-7 rounded-full bg-black/65 border border-white/20 text-white flex items-center justify-center hover:bg-white/20 disabled:opacity-30 transition-all cursor-pointer text-sm shrink-0"
+                      >
+                        ‹
+                      </button>
+                    )}
+                    <div
+                      ref={hasMoreThanFour ? membersScrollRef : undefined}
+                      onScroll={hasMoreThanFour ? checkMembersScroll : undefined}
+                      className={
+                        hasMoreThanFour
+                          ? 'flex items-center gap-3 overflow-x-auto scroll-smooth snap-x snap-mandatory py-2 px-1 max-w-[428px] xl:max-w-[454px] team-members-scroll'
+                          : 'flex items-center justify-center gap-3 py-2 px-1'
+                      }
+                      style={{
+                        scrollbarWidth: hasMoreThanFour ? 'thin' : 'none',
+                      }}
+                    >
+                      {members.map((member, mIdx) => (
+                        <div
+                          key={`${activeProject.id}-${member}`}
+                          className={hasMoreThanFour ? 'snap-start shrink-0' : 'shrink-0'}
+                        >
+                          <MemberPortraitCard
+                            name={member}
+                            index={mIdx}
+                            size="showcase"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    {hasMoreThanFour && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          membersScrollRef.current?.scrollBy({ left: 110, behavior: 'smooth' });
+                          window.setTimeout(checkMembersScroll, 320);
+                        }}
+                        disabled={!canScrollMembersRight}
+                        aria-label="Scroll team members right"
+                        className="w-7 h-7 rounded-full bg-black/65 border border-white/20 text-white flex items-center justify-center hover:bg-white/20 disabled:opacity-30 transition-all cursor-pointer text-sm shrink-0"
+                      >
+                        ›
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* Right Floating Glassmorphic Project Information Panel */}
+          <div className="lg:col-span-4 flex justify-end self-end lg:self-center pointer-events-auto">
+            {activeProject ? (
+              <div className="w-full max-w-md rounded-2xl bg-[#0e100f]/48 p-4 sm:p-6">
+                <motion.article
+                  key={activeProject.id}
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 10, scale: 0.985 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  {/* Category + Status */}
+                  <div className="flex items-center justify-between gap-3 text-[11px] font-mono-tabular uppercase tracking-[0.16em] mb-2">
+                    <span className="text-[#e5c158] font-semibold truncate">
+                      {activeProject.category}
+                    </span>
+                    <span className="text-[#38bdf8] shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/10">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#38bdf8] animate-pulse" />
+                      {activeProject.status}
+                    </span>
+                  </div>
+
+                  {/* Project Name */}
+                  <h3 className="font-display text-lg sm:text-2xl font-bold text-white leading-snug mb-2.5">
+                    {activeProject.name}
+                  </h3>
+
+                  {/* Project Image Preview inside Right Panel with Top-Middle Uppercase Title */}
+                  <div className="hidden lg:block relative h-36 w-full rounded-xl overflow-hidden mb-3 bg-[#141716]/45">
+                    {activeMediaSrc ? (
+                      <>
+                        <img
+                          src={activeMediaSrc}
+                          alt={activeProject.name}
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover brightness-[1.3] contrast-[1.05]"
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-[#0e100f]/82 via-[#0e100f]/40 to-transparent"
+                        />
+                        <div className="pointer-events-none absolute inset-x-3 top-2.5 flex flex-col items-center text-center gap-0.5">
+                          <span className="font-mono-tabular text-[10px] uppercase tracking-[0.18em] text-[#e5c158]">
+                            {String(safeIndex + 1).padStart(2, '0')} · {activeProject.category}
+                          </span>
+                          <p className="font-display text-xs font-bold uppercase tracking-wide text-white leading-tight line-clamp-1">
+                            {activeProject.name}
+                          </p>
+                        </div>
+                      </>
+                    ) : (
+                      <div
+                        className="w-full h-full flex flex-col justify-between p-4 relative"
+                        style={{
+                          backgroundImage:
+                            'linear-gradient(to right, rgba(56,189,248,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(56,189,248,0.08) 1px, transparent 1px)',
+                          backgroundSize: '24px 24px',
+                        }}
+                      >
+                        <div className="flex flex-col items-center text-center gap-0.5 text-[10px] font-mono-tabular uppercase tracking-[0.18em] text-[#38bdf8]">
+                          <span>
+                            {String(safeIndex + 1).padStart(2, '0')} · {activeProject.category} · {activeProject.status}
+                          </span>
+                          <p className="font-display text-xs font-bold uppercase text-white line-clamp-1 mt-0.5">
+                            {activeProject.name}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Project Description */}
+                  <p className="text-xs sm:text-sm text-[#cbd5e1] leading-relaxed line-clamp-2 lg:line-clamp-3 mb-3">
+                    {aiSummaries[activeProject.student.id] || activeProject.description}
+                  </p>
+
+                  {/* Team Members (only displayed when present) */}
+                  {activeProject.teamMembers.length > 0 && (
+                    <div className="flex items-start gap-2 text-xs text-[#94a3b8] mb-3">
+                      <Users className="w-3.5 h-3.5 text-[#38bdf8] shrink-0 mt-0.5" />
+                      <span className="line-clamp-2">
+                        {activeProject.isSolo
+                          ? `${activeProject.teamMembers[0]} (Solo)`
+                          : activeProject.teamMembers.join(', ')}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* View Project Button */}
+                  <div className="flex items-center justify-end gap-4 pt-3">
+                    <button
+                      type="button"
+                      onClick={() => handleInspectProject(activeProject.student)}
+                      className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#e5c158] to-[#d4af37] hover:from-white hover:to-[#e5c158] text-[#05070e] font-bold text-xs uppercase tracking-[0.14em] shadow-[0_0_25px_rgba(229,193,88,0.35)] transition-all cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      View Project
+                      <ArrowUpRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </motion.article>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
